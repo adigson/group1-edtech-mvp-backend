@@ -1,0 +1,22 @@
+{
+  "name": "group1-edtech-mvp-backend",
+  "version": "0.1.0",
+  "description": "Backend API starter for BeTechified Sept 2026 Cohort Capstone Group 1 EdTech MVP",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "keywords": [
+    "nodejs",
+    "express",
+    "edtech",
+    "capstone"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}
