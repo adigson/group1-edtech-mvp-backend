@@ -13,21 +13,18 @@ const learnerActivitySchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
-    // Mirrors EdTech.csv engagement & progress signals
+    // Missing signals remain unset until their collection window is known.
     loginFrequency: {
       type: Number,
-      default: 0,
       min: 0,
     },
     completionRate: {
       type: Number,
-      default: 0,
       min: 0,
       max: 100,
     },
     forumActivityCount: {
       type: Number,
-      default: 0,
       min: 0,
     },
     isExamSeason: {
@@ -36,13 +33,12 @@ const learnerActivitySchema = new mongoose.Schema(
     },
     lastActiveAt: {
       type: Date,
-      default: Date.now,
     },
-    // Aligned with dataset labels: active | at-risk | dropped
+    // Dropped is reserved for an observed outcome, not inferred from activity.
     engagementStatus: {
       type: String,
-      enum: ['active', 'at-risk', 'dropped'],
-      default: 'active',
+      enum: ['unknown', 'active', 'at-risk', 'dropped'],
+      default: 'unknown',
     },
     // Placeholder for Data Analytics' model/rule output after Thursday's freeze
     riskScore: {

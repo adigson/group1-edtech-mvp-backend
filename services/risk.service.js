@@ -3,13 +3,33 @@
  * Replace or refine rules once MVP scope & analytics findings are locked.
  */
 // Placeholder Rule Engine
-function evaluateEngagementStatus({ completionRate = 0, loginFrequency = 0, forumActivityCount = 0 }) {
-  if (completionRate === 0 && loginFrequency === 0) {
-    return 'dropped';
+function evaluateEngagementStatus(signals = {}) {
+  if (!signals || typeof signals !== 'object') {
+    return 'unknown';
   }
-  if (completionRate < 35 || (loginFrequency < 2 && forumActivityCount === 0)) {
+
+  const { completionRate, loginFrequency, forumActivityCount } = signals;
+  const hasCompletionRate = Number.isFinite(completionRate);
+  const hasLoginFrequency = Number.isFinite(loginFrequency);
+  const hasForumActivityCount = Number.isFinite(forumActivityCount);
+
+  if (hasCompletionRate && completionRate < 35) {
     return 'at-risk';
   }
+
+  if (
+    hasLoginFrequency &&
+    hasForumActivityCount &&
+    loginFrequency < 2 &&
+    forumActivityCount === 0
+  ) {
+    return 'at-risk';
+  }
+
+  if (!hasCompletionRate || !hasLoginFrequency || !hasForumActivityCount) {
+    return 'unknown';
+  }
+
   return 'active';
 }
 
