@@ -5,7 +5,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "start:local": "node scripts/start-local.js",
     "dev": "node --watch server.js",
+    "db:check": "node scripts/check-database.js",
+    "csv:import": "node scripts/import-risk-csv.js",
     "test": "node --test"
   },
   "keywords": [
@@ -17,8 +20,12 @@
   "license": "ISC",
   "dependencies": {
     "cors": "^2.8.5",
+    "csv-parse": "^7.0.3",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "mongoose": "^9.13.2"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.0.0"
   }
 }

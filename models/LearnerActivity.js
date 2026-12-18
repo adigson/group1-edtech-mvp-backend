@@ -2,11 +2,14 @@ const mongoose = require('mongoose');
 // Engagement and risk tracking 
 const learnerActivitySchema = new mongoose.Schema(
   {
-    learner: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
+    learnerId: {
+      type: String,
       required: true,
       index: true,
+    },
+    isUnder18: {
+      type: Boolean,
+      default: null,
     },
     courseOrModule: {
       type: String,
@@ -29,7 +32,6 @@ const learnerActivitySchema = new mongoose.Schema(
     },
     isExamSeason: {
       type: Boolean,
-      default: false,
     },
     lastActiveAt: {
       type: Date,
@@ -38,6 +40,11 @@ const learnerActivitySchema = new mongoose.Schema(
     engagementStatus: {
       type: String,
       enum: ['unknown', 'active', 'at-risk', 'dropped'],
+      default: 'unknown',
+    },
+    riskTier: {
+      type: String,
+      enum: ['unknown', 'healthy', 'watch', 'critical'],
       default: 'unknown',
     },
     // Placeholder for Data Analytics' model/rule output after Thursday's freeze
