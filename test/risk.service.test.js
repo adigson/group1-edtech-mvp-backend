@@ -8,9 +8,42 @@ const {
   evaluateEngagementStatus,
   evaluateRiskTier,
   RISK_POLICY_STATUS,
+  countWarningSigns,
+  evaluateBaseRiskTier,
 } = require('../services/risk.service');
 
 const adult = { isUnder18: false };
+
+test('counts the three warning signs and applies the Watch login-completion band', () => {
+  assert.equal(countWarningSigns({
+    loginFrequency: 2,
+    forumActivityCount: 0,
+    completionRate: 14.9,
+  }), 3);
+  assert.equal(evaluateBaseRiskTier({
+    loginFrequency: 4,
+    forumActivityCount: 2,
+    completionRate: 29,
+  }), 'watch');
+  assert.equal(evaluateBaseRiskTier({
+    loginFrequency: 3,
+    forumActivityCount: 2,
+    completionRate: 30,
+  }), 'healthy');
+});
+
+test('does not classify incomplete or invalid signals as healthy', () => {
+  assert.equal(countWarningSigns({
+    loginFrequency: 2,
+    forumActivityCount: 0,
+    completionRate: null,
+  }), null);
+  assert.equal(evaluateBaseRiskTier({
+    loginFrequency: 2,
+    forumActivityCount: 0,
+    completionRate: 101,
+  }), 'unknown');
+});
 
 test('returns unknown when engagement signals are missing or invalid', () => {
   assert.equal(evaluateRiskTier(), 'unknown');

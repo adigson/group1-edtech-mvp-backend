@@ -26,6 +26,53 @@ function canProcessRisk(privacy = {}) {
   return privacy.isUnder18 === true && hasVerifiedGuardianScoringConsent(privacy);
 }
 
+function countWarningSigns(signals, thresholds = defaultRiskPolicy.thresholds) {
+  if (!signals || typeof signals !== 'object') {
+    return null;
+  }
+
+  const { completionRate, loginFrequency, forumActivityCount } = signals;
+  if (
+    !Number.isFinite(completionRate) ||
+    completionRate < 0 ||
+    completionRate > 100 ||
+    !Number.isInteger(loginFrequency) ||
+    loginFrequency < 0 ||
+    !Number.isInteger(forumActivityCount) ||
+    forumActivityCount < 0
+  ) {
+    return null;
+  }
+
+  return [
+    loginFrequency <= thresholds.critical.loginFrequencyMax,
+    forumActivityCount === thresholds.critical.forumActivityCount,
+    completionRate < thresholds.critical.completionRateBelow,
+  ].filter(Boolean).length;
+}
+
+function evaluateBaseRiskTier(signals, thresholds = defaultRiskPolicy.thresholds) {
+  const warningSignsCount = countWarningSigns(signals, thresholds);
+  if (warningSignsCount == null) {
+    return 'unknown';
+  }
+
+  if (warningSignsCount >= 2) {
+    return 'critical';
+  }
+  if (
+    warningSignsCount === 1 ||
+    (
+      signals.loginFrequency >= thresholds.watch.loginFrequencyMin &&
+      signals.loginFrequency <= thresholds.watch.loginFrequencyMax &&
+      signals.completionRate < thresholds.watch.completionRateBelow
+    )
+  ) {
+    return 'watch';
+  }
+  return 'healthy';
+}
+
 function findExamWindow(signals, policy, assessmentDate) {
   const activeWindows = policy.examWindows.filter((window) => {
     const start = new Date(window.startDate).getTime();
@@ -79,27 +126,7 @@ function evaluateRiskTier(signals, privacy, policy = defaultRiskPolicy) {
       watch: { ...policy.thresholds.watch, ...examWindow.thresholds.watch },
     }
     : policy.thresholds;
-  const signalCount = [
-    loginFrequency <= thresholds.critical.loginFrequencyMax,
-    forumActivityCount === thresholds.critical.forumActivityCount,
-    completionRate < thresholds.critical.completionRateBelow,
-  ].filter(Boolean).length;
-
-  let tier;
-  if (signalCount >= 2) {
-    tier = 'critical';
-  } else if (
-    signalCount === 1 ||
-    (
-      loginFrequency >= thresholds.watch.loginFrequencyMin &&
-      loginFrequency <= thresholds.watch.loginFrequencyMax &&
-      completionRate < thresholds.watch.completionRateBelow
-    )
-  ) {
-    tier = 'watch';
-  } else {
-    tier = 'healthy';
-  }
+  const tier = evaluateBaseRiskTier(signals, thresholds);
 
   if (examSeason) {
     const adjustment = examWindow && examWindow.tierAdjustment != null
@@ -129,6 +156,8 @@ function evaluateEngagementStatus(signals, privacy, policy = defaultRiskPolicy) 
 module.exports = {
   RISK_POLICY_STATUS,
   canProcessRisk,
+  countWarningSigns,
+  evaluateBaseRiskTier,
   evaluateEngagementStatus,
   evaluateRiskTier,
 };
