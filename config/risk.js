@@ -14,6 +14,14 @@ const riskPolicy = Object.freeze({
   }),
   examSeasonTierAdjustment: 1,
   examWindows: Object.freeze([]),
+  minimumTelemetryDays: 7,
+  telemetryPendingRefreshHours: 72,
+  outreachSlaHours: 72,
+  newlyFlaggedWindowHours: 24,
+  mentorWeeklyCap: 20,
+  examWindowBumpProvisional: process.env.RISK_EXAM_WINDOW_BUMP_PROVISIONAL === 'true',
+  examWindowBumpStart: '2026-12-22T00:00:00+01:00',
+  examWindowBumpEnd: '2026-12-23T00:00:00+01:00',
 });
 
 module.exports = riskPolicy;

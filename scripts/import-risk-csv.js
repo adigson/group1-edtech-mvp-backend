@@ -7,12 +7,27 @@ const DATA_FILE = path.resolve(
   __dirname,
   '..',
   'utils',
-  'learnpulse_mvp_synthetic_data_all_tracks_v3_2.csv'
+  'LearnPulse_v3_3_Rule_Test_Dataset_2026-12-20.csv'
 );
 const COLLECTION_NAME = 'synthetic_learner_risk_records';
 const SYNTHETIC_MARKER = 'SYNTHETIC_MAKE_BELIEVE_DATA_FOR_LEARNPULSE_MVP';
-const EXPECTED_RISK_COUNTS = { Healthy: 72, Watch: 24, Critical: 18 };
-const REQUIRED_COLUMNS = ['synthetic_data_disclaimer', 'learner_id', 'risk_tier'];
+const SYNTHETIC_MARKER_COLUMN = 'SYNTHETIC_MAKE_BELIEVE_DATA_FOR_LEARNPULSE_MVP';
+const EXPECTED_CURRENT_STATUS_COUNTS = {
+  Unknown: 102,
+  'Not Applicable - Completed': 12,
+};
+const EXPECTED_HISTORICAL_RISK_COUNTS = { Critical: 18, Watch: 24, Healthy: 72 };
+const REQUIRED_COLUMNS = [
+  SYNTHETIC_MARKER_COLUMN,
+  'learner_id',
+  'current_assessment_status',
+  'current_risk_tier',
+  'current_risk_queue_eligible',
+  'current_automated_nudge_eligible',
+  'current_queue_exclusion_reason',
+  'consent_restriction_flag',
+  'historical_risk_tier_v4',
+];
 const NUMBER_COLUMNS = new Set([
   'cohort_duration_months',
   'days_enrolled',
@@ -24,12 +39,12 @@ const NUMBER_COLUMNS = new Set([
   'completion_pct',
   'missed_deadlines_count',
   'forum_or_peer_posts_7d',
-  'mentor_daily_cap',
   'v3_signal_low_logins_le2',
   'v3_signal_zero_forum_posts',
   'v3_signal_completion_lt15',
   'v3_signal_count',
   'v3_watch_login_band_3_4_and_comp_lt30',
+  'learner_age_synthetic',
   'mentor_weekly_cap',
   'mentor_weekly_priority_rank',
 ]);
@@ -45,6 +60,9 @@ const YES_NO_COLUMNS = new Set([
   'outreach_contacted_today',
   'mentor_overflow_flag',
   'mentor_weekly_overflow_flag',
+  'current_risk_queue_eligible',
+  'current_automated_nudge_eligible',
+  'consent_restriction_flag',
 ]);
 
 function convertValue(column, value, rowNumber) {
@@ -61,7 +79,14 @@ function convertValue(column, value, rowNumber) {
   }
 
   if (DATE_COLUMNS.has(column)) {
-    const date = new Date(value);
+    const slashDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
+    const date = slashDate
+      ? new Date(Date.UTC(
+        Number(slashDate[3]),
+        Number(slashDate[1]) - 1,
+        Number(slashDate[2])
+      ))
+      : new Date(value);
     if (Number.isNaN(date.getTime())) {
       throw new Error(`Invalid date in column "${column}" on CSV row ${rowNumber}`);
     }
@@ -79,6 +104,12 @@ function convertValue(column, value, rowNumber) {
   }
 
   return value;
+}
+
+function countsMatch(actual, expected) {
+  const sortEntries = (counts) =>
+    Object.entries(counts).sort(([left], [right]) => left.localeCompare(right));
+  return JSON.stringify(sortEntries(actual)) === JSON.stringify(sortEntries(expected));
 }
 
 function parseAndValidateCsv(contents) {
@@ -104,7 +135,8 @@ function parseAndValidateCsv(contents) {
   }
 
   const learnerIds = new Set();
-  const riskCounts = { Healthy: 0, Watch: 0, Critical: 0 };
+  const currentStatusCounts = {};
+  const historicalRiskCounts = {};
   const records = rows.slice(1).map((row, index) => {
     const rowNumber = index + 2;
     if (row.length !== headers.length) {
@@ -112,13 +144,15 @@ function parseAndValidateCsv(contents) {
     }
 
     const record = Object.fromEntries(
-      headers.map((header, columnIndex) => [
-        header,
-        convertValue(header, row[columnIndex], rowNumber),
-      ])
+      headers.flatMap((header, columnIndex) => {
+        if (header === 'mentor_daily_cap') {
+          return [];
+        }
+        return [[header, convertValue(header, row[columnIndex], rowNumber)]];
+      })
     );
 
-    if (record.synthetic_data_disclaimer !== SYNTHETIC_MARKER) {
+    if (record[SYNTHETIC_MARKER_COLUMN] !== SYNTHETIC_MARKER) {
       throw new Error(`CSV row ${rowNumber} is missing the expected synthetic-data marker`);
     }
     if (typeof record.learner_id !== 'string' || record.learner_id.trim() === '') {
@@ -129,21 +163,36 @@ function parseAndValidateCsv(contents) {
     }
     learnerIds.add(record.learner_id);
 
-    if (!Object.prototype.hasOwnProperty.call(riskCounts, record.risk_tier)) {
-      throw new Error(`Unexpected risk_tier on CSV row ${rowNumber}`);
+    for (const column of [
+      'current_risk_queue_eligible',
+      'current_automated_nudge_eligible',
+      'consent_restriction_flag',
+    ]) {
+      if (typeof record[column] !== 'boolean') {
+        throw new Error(`CSV row ${rowNumber} has an invalid ${column} value`);
+      }
     }
-    riskCounts[record.risk_tier] += 1;
+    currentStatusCounts[record.current_risk_tier] =
+      (currentStatusCounts[record.current_risk_tier] || 0) + 1;
+    historicalRiskCounts[record.historical_risk_tier_v4] =
+      (historicalRiskCounts[record.historical_risk_tier_v4] || 0) + 1;
     return record;
   });
 
-  if (JSON.stringify(riskCounts) !== JSON.stringify(EXPECTED_RISK_COUNTS)) {
+  if (!countsMatch(currentStatusCounts, EXPECTED_CURRENT_STATUS_COUNTS)) {
     throw new Error(
-      `Unexpected risk-tier counts: ${JSON.stringify(riskCounts)}; ` +
-      `expected ${JSON.stringify(EXPECTED_RISK_COUNTS)}`
+      `Unexpected current-risk status counts: ${JSON.stringify(currentStatusCounts)}; ` +
+      `expected ${JSON.stringify(EXPECTED_CURRENT_STATUS_COUNTS)}`
+    );
+  }
+  if (!countsMatch(historicalRiskCounts, EXPECTED_HISTORICAL_RISK_COUNTS)) {
+    throw new Error(
+      `Unexpected historical risk-tier counts: ${JSON.stringify(historicalRiskCounts)}; ` +
+      `expected ${JSON.stringify(EXPECTED_HISTORICAL_RISK_COUNTS)}`
     );
   }
 
-  return { records, riskCounts };
+  return { records, currentStatusCounts, historicalRiskCounts };
 }
 
 function getErrorCodes(error) {
@@ -232,13 +281,15 @@ async function connectAndImport() {
 
 async function main() {
   require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
-  const { records, riskCounts } = parseAndValidateCsv(fs.readFileSync(DATA_FILE, 'utf8'));
+  const { records, currentStatusCounts, historicalRiskCounts } =
+    parseAndValidateCsv(fs.readFileSync(DATA_FILE, 'utf8'));
 
   if (process.argv.includes('--dry-run')) {
     console.log('CSV validated; no database changes made:', JSON.stringify({
       file: DATA_FILE,
       rows: records.length,
-      riskCounts,
+      currentStatusCounts,
+      historicalRiskCounts,
     }));
     return;
   }

@@ -2,24 +2,36 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const LearnerActivity = require('../models/LearnerActivity');
 const User = require('../models/User');
+const { refreshScheduleWat } = require('../config/scheduler');
 const defaultRiskPolicy = require('../config/risk');
 const {
+  applyExamWindowBump,
   canProcessRisk,
   evaluateEngagementStatus,
   evaluateRiskTier,
   RISK_POLICY_STATUS,
   countWarningSigns,
   evaluateBaseRiskTier,
+  getWarningSignReasons,
+  getTelemetryStatus,
+  isExamWindowBumpActive,
+  isNewlyFlaggedWithin24Hours,
 } = require('../services/risk.service');
 
 const adult = { isUnder18: false };
 
 test('counts the three warning signs and applies the Watch login-completion band', () => {
-  assert.equal(countWarningSigns({
+  const signals = {
     loginFrequency: 2,
     forumActivityCount: 0,
     completionRate: 14.9,
-  }), 3);
+  };
+  assert.equal(countWarningSigns(signals), 3);
+  assert.deepEqual(getWarningSignReasons(signals), [
+    'logins_per_week <= 2',
+    'zero_forum_posts',
+    'completion_pct < 15',
+  ]);
   assert.equal(evaluateBaseRiskTier({
     loginFrequency: 4,
     forumActivityCount: 2,
@@ -29,6 +41,12 @@ test('counts the three warning signs and applies the Watch login-completion band
     loginFrequency: 3,
     forumActivityCount: 2,
     completionRate: 30,
+  }), 'unknown');
+  assert.equal(evaluateBaseRiskTier({
+    loginFrequency: 5,
+    forumActivityCount: 2,
+    completionRate: 80,
+    pacingOnTrack: true,
   }), 'healthy');
 });
 
@@ -43,6 +61,78 @@ test('does not classify incomplete or invalid signals as healthy', () => {
     forumActivityCount: 0,
     completionRate: 101,
   }), 'unknown');
+});
+
+test('keeps telemetry refresh status separate from the outreach SLA', () => {
+  const now = new Date('2026-12-21T12:00:00+01:00');
+  const exactSlaAgo = new Date(now.getTime() - (72 * 60 * 60 * 1000));
+
+  assert.equal(defaultRiskPolicy.telemetryPendingRefreshHours, 72);
+  assert.equal(defaultRiskPolicy.outreachSlaHours, 72);
+  assert.equal(refreshScheduleWat, '07:00');
+  assert.equal(getTelemetryStatus({
+    days_enrolled: 6,
+    last_batch_sync_wat: now,
+  }, now), 'INSUFFICIENT_DATA');
+  assert.equal(getTelemetryStatus({
+    days_enrolled: 7,
+    last_batch_sync_wat: exactSlaAgo,
+  }, now), 'FRESH');
+  assert.equal(getTelemetryStatus({
+    days_enrolled: 7,
+    last_batch_sync_wat: new Date(exactSlaAgo.getTime() - 1),
+  }, now), 'PENDING_REFRESH');
+  assert.equal(getTelemetryStatus({
+    days_enrolled: 7,
+    sync_age_days_as_of_2026_12_18: 3,
+    simulation_as_of_date: '12/18/2026',
+  }, now), 'PENDING_REFRESH');
+  assert.equal(getTelemetryStatus({
+    days_enrolled: 7,
+  }, now), 'PENDING_REFRESH');
+});
+
+test('marks a tier newly flagged only within the configured 24-hour window', () => {
+  const now = new Date('2026-12-21T12:00:00+01:00');
+  const exactly24HoursAgo = new Date(now.getTime() - (24 * 60 * 60 * 1000));
+
+  assert.equal(isNewlyFlaggedWithin24Hours(exactly24HoursAgo, now), true);
+  assert.equal(isNewlyFlaggedWithin24Hours(
+    new Date(exactly24HoursAgo.getTime() - 1),
+    now
+  ), false);
+  assert.equal(isNewlyFlaggedWithin24Hours(new Date(now.getTime() + 1), now), false);
+});
+
+test('keeps the Dec 22 exam-window bump disabled by default and toggleable', () => {
+  const enabledPolicy = {
+    ...defaultRiskPolicy,
+    examWindowBumpProvisional: true,
+  };
+  const disabledPolicy = {
+    ...defaultRiskPolicy,
+    examWindowBumpProvisional: false,
+  };
+
+  assert.equal(isExamWindowBumpActive(
+    new Date('2026-12-22T12:00:00+01:00'),
+    disabledPolicy
+  ), false);
+  assert.equal(isExamWindowBumpActive(
+    new Date('2026-12-21T23:59:59+01:00'),
+    enabledPolicy
+  ), false);
+  assert.equal(isExamWindowBumpActive(
+    new Date('2026-12-22T00:00:00+01:00'),
+    enabledPolicy
+  ), true);
+  assert.equal(isExamWindowBumpActive(
+    new Date('2026-12-23T00:00:00+01:00'),
+    enabledPolicy
+  ), false);
+  assert.equal(applyExamWindowBump('healthy'), 'watch');
+  assert.equal(applyExamWindowBump('watch'), 'critical');
+  assert.equal(applyExamWindowBump('critical'), 'critical');
 });
 
 test('returns unknown when engagement signals are missing or invalid', () => {
@@ -79,30 +169,41 @@ test('applies the provisional critical and watch rules', () => {
   }, adult), 'watch');
 });
 
-test('moves healthy and watch learners up one tier during exam season', () => {
-  assert.equal(evaluateRiskTier({
+test('keeps exam tier bumps disabled until the provisional policy is enabled', () => {
+  const healthyDuringExam = {
     completionRate: 80,
     loginFrequency: 5,
     forumActivityCount: 2,
+    pacingOnTrack: true,
     isExamSeason: true,
-  }, adult), 'watch');
-  assert.equal(evaluateRiskTier({
+  };
+  const watchDuringExam = {
     completionRate: 60,
     loginFrequency: 5,
     forumActivityCount: 0,
     isExamSeason: true,
-  }, adult), 'critical');
+  };
+  const enabledPolicy = {
+    ...defaultRiskPolicy,
+    examWindowBumpProvisional: true,
+  };
+
+  assert.equal(evaluateRiskTier(healthyDuringExam, adult), 'healthy');
+  assert.equal(evaluateRiskTier(watchDuringExam, adult), 'watch');
+  assert.equal(evaluateRiskTier(healthyDuringExam, adult, enabledPolicy), 'watch');
+  assert.equal(evaluateRiskTier(watchDuringExam, adult, enabledPolicy), 'critical');
   assert.equal(evaluateRiskTier({
     completionRate: 60,
     loginFrequency: 2,
     forumActivityCount: 0,
     isExamSeason: true,
-  }, adult), 'critical');
+  }, adult, enabledPolicy), 'critical');
 });
 
-test('applies configured exam-window thresholds only for matching windows', () => {
+test('applies configured exam-window thresholds only when provisional exam mode is enabled', () => {
   const policy = {
     ...defaultRiskPolicy,
+    examWindowBumpProvisional: true,
     examWindows: [{
       id: 'module-exams',
       startDate: '2026-12-10T00:00:00.000Z',
@@ -126,8 +227,28 @@ test('applies configured exam-window thresholds only for matching windows', () =
   assert.equal(evaluateRiskTier({
     ...signals,
     courseOrModule: 'module-2',
+    pacingOnTrack: true,
     isExamSeason: false,
   }, adult, policy), 'healthy');
+});
+
+test('does not inspect or apply configured exam windows while exam mode is disabled', () => {
+  const disabledPolicy = {
+    ...defaultRiskPolicy,
+    examWindows: [{
+      id: 'disabled-exam',
+      startDate: 'invalid',
+      endDate: 'invalid',
+    }],
+  };
+
+  assert.equal(evaluateRiskTier({
+    completionRate: 80,
+    loginFrequency: 5,
+    forumActivityCount: 2,
+    pacingOnTrack: true,
+    isExamSeason: true,
+  }, adult, disabledPolicy), 'healthy');
 });
 
 test('keeps the existing engagement status mapping for callers', () => {
@@ -135,6 +256,7 @@ test('keeps the existing engagement status mapping for callers', () => {
     completionRate: 80,
     loginFrequency: 5,
     forumActivityCount: 2,
+    pacingOnTrack: true,
     isExamSeason: false,
   }, adult), 'active');
   assert.equal(evaluateEngagementStatus({
@@ -150,6 +272,7 @@ test('does not score minors without current, verified guardian scoring consent',
     completionRate: 80,
     loginFrequency: 5,
     forumActivityCount: 2,
+    pacingOnTrack: true,
     isExamSeason: false,
   };
   const consentedMinor = {
@@ -185,7 +308,14 @@ test('new activity records preserve unknown signals and status', () => {
 
   assert.equal(activity.engagementStatus, 'unknown');
   assert.equal(activity.riskTier, 'unknown');
+  assert.equal(activity.riskTierChangedAt, null);
   assert.equal(activity.isUnder18, null);
+  assert.equal(activity.daysEnrolled, undefined);
+  assert.equal(activity.lastTelemetrySyncAt, undefined);
+  assert.equal(activity.telemetryStatus, 'INSUFFICIENT_DATA');
+  assert.equal(activity.outreachSlaHours, 72);
+  assert.equal(activity.mentorWeeklyCap, 20);
+  assert.equal(activity.examWindowBumpProvisional, false);
   assert.equal(activity.loginFrequency, undefined);
   assert.equal(activity.completionRate, undefined);
   assert.equal(activity.forumActivityCount, undefined);
