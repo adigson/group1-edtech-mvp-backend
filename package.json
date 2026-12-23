@@ -1,7 +1,7 @@
 {
-  "name": "group1-edtech-mvp-backend",
+  "name": "learnpulse-backend",
   "version": "0.1.0",
-  "description": "Backend API starter for BeTechified Sept 2026 Cohort Capstone Group 1 EdTech MVP",
+  "description": "LearnPulse backend API for learner engagement and mentor support",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
