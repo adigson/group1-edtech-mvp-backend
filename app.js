@@ -1,6 +1,7 @@
 // src/app.js
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const mongoose = require('mongoose');
 const { sendResponse } = require('./utils/apiResponse');
 const { COLLECTION_NAME } = require('./scripts/import-risk-csv');
@@ -18,6 +19,29 @@ const {
 } = require('./services/risk.service');
 
 const app = express();
+
+const allowedOrigins = new Set([
+  'https://princessbuilds.github.io',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+]);
+
+app.use(helmet());
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) {
+      return callback(null, true);
+    }
+    const err = new Error('Origin not allowed by CORS policy');
+    err.statusCode = 403;
+    err.code = 'CORS_FORBIDDEN';
+    return callback(err);
+  },
+  methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
+}));
+app.use(express.json());
 
 app.use(cors());
 app.use(express.json());
@@ -400,6 +424,21 @@ function evaluateRiskRecord(record, now = new Date()) {
     refresh_schedule_wat: refreshScheduleWat,
     mentor_weekly_cap: riskPolicy.mentorWeeklyCap,
   };
+
+  const previewSignals = evaluatedRecord.historical_rule_preview || {};
+  const previewReasons = Array.isArray(previewSignals.reasons) ? previewSignals.reasons : [];
+  evaluatedRecord.display_risk_tier =
+    previewSignals.risk_tier || evaluatedRecord.current_risk_tier || 'Unknown';
+  evaluatedRecord.display_reasons =
+    evaluatedRecord.reasons.length > 0 ? evaluatedRecord.reasons : previewReasons;
+  evaluatedRecord.logins_last_7d =
+    evaluatedRecord.historical_signals.logins_last_7d ?? 0;
+  evaluatedRecord.completion_pct =
+    evaluatedRecord.historical_signals.completion_pct ?? 0;
+  evaluatedRecord.days_since_last_login =
+    evaluatedRecord.historical_signals.days_since_last_login ?? null;
+  evaluatedRecord.last_activity =
+    evaluatedRecord.historical_signals.last_activity || evaluatedRecord.last_sync_date || null;
   evaluatedRecord.risk_tier = evaluatedRecord.current_risk_tier;
   evaluatedRecord.recommended_action = getRecommendedAction(evaluatedRecord);
   return evaluatedRecord;
@@ -539,14 +578,91 @@ app.get('/api/v1/risk-data', async (req, res, next) => {
   }
 });
 
+app.patch('/api/v1/learners/:id/reassign', async (req, res, next) => {
+  const { id } = req.params;
+  const assignedMentorId = typeof req.body?.assigned_mentor_id === 'string'
+    ? req.body.assigned_mentor_id.trim()
+    : '';
+
+  if (!assignedMentorId) {
+    return sendResponse(res, 400, false, 'assigned_mentor_id is required', {
+      code: 'VALIDATION_ERROR',
+      alert_role: 'alert',
+    });
+  }
+
+  try {
+    let updatedSourceRecord = null;
+
+    if (Array.isArray(app.locals.riskData)) {
+      const idx = app.locals.riskData.findIndex(
+        (item) => (item.learner_id || item.id) === id
+      );
+      if (idx !== -1) {
+        app.locals.riskData[idx] = {
+          ...app.locals.riskData[idx],
+          assigned_mentor_id: assignedMentorId,
+        };
+        updatedSourceRecord = app.locals.riskData[idx];
+      }
+    }
+
+    if (mongoose.connection.readyState === 1) {
+      const result = await mongoose.connection.db
+        .collection(COLLECTION_NAME)
+        .findOneAndUpdate(
+          { $or: [{ learner_id: id }, { id }] },
+          { $set: { assigned_mentor_id: assignedMentorId } },
+          { returnDocument: 'after' }
+        );
+      updatedSourceRecord = result?.value || result || updatedSourceRecord;
+    } else if (!Array.isArray(app.locals.riskData)) {
+      return sendResponse(res, 503, false, 'Database is not connected', {
+        code: 'DB_UNAVAILABLE',
+        alert_role: 'alert',
+      });
+    }
+
+    if (!updatedSourceRecord) {
+      return sendResponse(res, 404, false, `Learner ${id} not found`, {
+        code: 'NOT_FOUND',
+        alert_role: 'alert',
+      });
+    }
+
+    return sendResponse(res, 200, true, `Learner ${id} reassigned to ${assignedMentorId}`, {
+      learner: evaluateRiskRecord(updatedSourceRecord),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 // Centralized error handler
-app.use((err, req, res, next) => {
+/*app.use((err, req, res, next) => {
   const statusCode = err.statusCode || 500;
   return sendResponse(
     res,
     statusCode,
     false,
     err.message || 'Internal Server Error'
+  );
+}); */
+
+app.use((err, req, res, next) => {
+  const statusCode = err.statusCode || err.status || 500;
+  const isProd = process.env.NODE_ENV === 'production';
+  return sendResponse(
+    res,
+    statusCode,
+    false,
+    statusCode >= 500 && isProd
+      ? 'Internal Server Error'
+      : err.message || 'Internal Server Error',
+    {
+      code: err.code || (statusCode === 403 ? 'CORS_FORBIDDEN' : 'INTERNAL_ERROR'),
+      alert_role: 'alert',
+    }
   );
 });
 

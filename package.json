@@ -23,6 +23,7 @@
     "csv-parse": "^7.0.3",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "helmet": "^9.0.0",
     "mongoose": "^9.13.2"
   },
   "devDependencies": {
